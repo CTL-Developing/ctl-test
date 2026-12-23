@@ -1,0 +1,49 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CTL · V1-01 확정봉 접근 시험</title>
+<style>body{background:#f2f5f8;color:#132e45;font:16px/1.65 system-ui;max-width:760px;margin:5vh auto;padding:16px}small{color:#006b68;font-weight:bold}h1{font-size:26px}button{border:0;border-radius:10px;padding:14px;background:#006b68;color:white;font-weight:bold;margin:4px}button:disabled{opacity:.45}article,pre{background:white;border-radius:12px;padding:16px;margin:10px 0;overflow-wrap:anywhere;white-space:pre-wrap}pre{font-size:12px}b{color:#006b68}</style>
+<small>CTL　/　V1-01　 ·　 BINANCE SPOT</small>
+<h1>확정봉 접근 시험</h1>
+<p>거래소 시각을 고정한 뒤 조합별로 최근 확정봉 201개를 두 구간으로 나눠 확인합니다. 인증키와 주문 권한은 사용하지 않습니다.</p>
+<button id="run">공개 시세 시험 시작</button><button id="save" disabled>결과 JSON 저장</button>
+<div id="out" aria-live="polite">시험 전 · 실기기별로 결과를 보관하세요.</div><pre id="log"></pre>
+<script>
+let report;
+const el=id=>document.getElementById(id), base='https://data-api.binance.vision/api/v3/';
+async function request(path){
+ const row={path,at:new Date().toISOString()};report.requests.push(row);
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),9000);
+ try{const r=await fetch(base+path,{cache:'no-store',credentials:'omit',signal:ctrl.signal});
+ row.status=r.status;if(!r.ok)throw Error('HTTP '+r.status);
+ const data=await r.json();row.count=Array.isArray(data)?data.length:undefined;return data
+ }catch(e){row.error=e.message;throw e}finally{clearTimeout(timer)}
+}
+async function check(symbol,interval,step,t){
+ const end=Math.floor(t/step)*step,first=end-201*step;
+ let rows=[];
+ for(const [start,n] of [[first,101],[first+101*step,100]]){
+ const data=await request('klines?'+new URLSearchParams({symbol,interval,startTime:start,endTime:start+n*step-1,limit:n}));
+ if(!Array.isArray(data)||data.length!==n)throw Error('구간 개수 불일치');
+ rows.push(...data)}
+ rows.forEach((r,i)=>{
+ if(!Array.isArray(r)||r[0]!==first+i*step||r[6]!==r[0]+step-1||r[6]>=t)throw Error('누락·중복 또는 미확정 봉 #'+i);
+ const [o,h,l,c,v]=r.slice(1,6).map(Number);
+ if(r.slice(1,6).some(x=>x==null||String(x).trim()==='')||![o,h,l,c,v].every(Number.isFinite)||l<=0||v<0||h<Math.max(o,c)||l>Math.min(o,c))throw Error('OHLCV 오류 #'+i)
+ });
+ return {count:rows.length,first,lastClose:rows.at(-1)[6],sample:rows.at(-1)}
+}
+el('run').onclick=async()=>{
+ el('run').disabled=el('save').disabled=true;el('out').textContent='서버 시각 확인 중…';el('log').textContent='';
+ report={test:'V1-01',at:new Date().toISOString(),origin:location.protocol,ua:navigator.userAgent,requests:[],results:[]};
+ let stop='';
+ try{report.time=(await request('time')).serverTime;if(!Number.isSafeInteger(report.time)||report.time<1e12)throw Error('시각 오류')}
+ catch(e){stop='서버 시각 확인 실패 · '+e.message}
+ el('out').textContent=stop||'기준 시각 '+new Date(report.time).toISOString();
+ for(const symbol of ['BTCUSDT','ETHUSDT'])for(const [interval,step] of [['1h',3600000],['4h',14400000]]){
+ const item={symbol,interval,status:'미시험',reason:stop};report.results.push(item);
+ if(!stop)try{Object.assign(item,await check(symbol,interval,step,report.time),{status:'통과'})}catch(e){item.status='실패';item.reason=e.message;if([418,429].includes(report.requests.at(-1).status))stop='호출 제한으로 중단'}
+ const a=document.createElement('article');a.textContent=symbol+' · '+interval+'　'+item.status+'　'+(item.reason||item.count+'봉 확인');el('out').append(a)
+ }
+ el('log').textContent=JSON.stringify(report,null,2);el('run').disabled=el('save').disabled=false
+};
+el('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));a.download='CTL-V1-01-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+</script></html>
